@@ -376,9 +376,9 @@ static thread_args_t *thread_args_init(arg_t *args)
     thr_args->task_size = args->thread;
 
     fprintf(stdout, "[%s] Initiating the base data struct ...\n", get_current_time(time_buf));
+    thr_args->file_obj = read_file_list(args->in_file);
     thr_args->msg_obj = check_message_init(args->error_file, args->out_file);
     thr_args->bloom_filter = bloomfilter_memory_init(args->max_reads, args->compress_ratio);
-    thr_args->file_obj = read_file_list(args->in_file);
     thr_args->task_queue = kqueue_init(thr_args->task_size);
     err_calloc(thr_args->task_obj, thr_args->task_size, thread_task_t);
 
@@ -388,7 +388,7 @@ static thread_args_t *thread_args_init(arg_t *args)
         thr_task->n_file = thr_args->file_obj->n;
         thr_task->phred_value = args->phred_value;
         thr_task->max_length = args->max_length;
-        thr_task->pair_check = args->pair_check;
+        thr_task->pair_check = args->pair_check && thr_args->file_obj->n >= 2;
 
         /* struct initiate for all files */
         thr_task->cache = fastq_cache_init(thr_task->n_file);
@@ -640,11 +640,12 @@ static void thread_fastq_check_core(void *args)
         cache_t *f_cache = &task->cache[file_idx];
 
         f_result->n_reads += f_cache->n;
-        char pair_marker = get_first_read_marker(&f_cache->reads->name);
-        char file_marker = (char)('1' + file_idx);
+        const int check_marker = task->pair_check && file_idx < 2;
+        const char pair_marker = check_marker ? get_first_read_marker(&f_cache->reads->name) : '\0';
+        const char file_marker = (char)('1' + file_idx);
 
-        /* check the read pair marker and ensure they are the same as the file order */
-        if (task->pair_check && pair_marker != file_marker) {
+        /* Match the pair marker to the file position for the first two files. */
+        if (check_marker && pair_marker != file_marker) {
             pthread_mutex_lock(&msg->err_lock);
             if (msg->pair_check) {
                 fprintf(msg->err_fp,
@@ -660,15 +661,14 @@ static void thread_fastq_check_core(void *args)
             read_t *read = &f_cache->reads[read_idx];
             f_result->n_bytes += (read->name.l + read->seq.l + read->comment.l + read->qual.l + 4);
 
-            /* check whether the pair_marker are same for all reads */
             char read_marker = read_name_trim(&read->name);
-            if (task->pair_check && read_marker != pair_marker) {
+            if (check_marker && read_marker != pair_marker) {
                 pthread_mutex_lock(&msg->err_lock);
                 if (msg->pair_check) {
                     fprintf(msg->err_fp,
                             "[FormatError:thread_fastq_check_core:208] "
-                            "[F(%d):L(%" PRIu64 ")] the format of the read '%s' is wrong (its pair_marker '%c' is different to others '%c')!\n",
-                            file_idx + 1, (task->total_reads + read_idx) * 4 + 1, read->name.s, read_marker, pair_marker);
+                            "[F(%d):L(%" PRIu64 ")] the format of the read '@%s' is wrong (its pair_marker '%c' is different to others '%c')!\n",
+                            file_idx + 1, (task->total_reads + read_idx) * 4 + 1, read->name.s + 1, read_marker, pair_marker);
                     msg->pair_check = 0;
                 }
                 pthread_mutex_unlock(&msg->err_lock);

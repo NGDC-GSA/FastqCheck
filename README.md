@@ -4,14 +4,14 @@ An efficient tool for FASTQ sequencing data format validation and quality statis
 
 
 __PROGRAM: fastqcheck__<br>
-__VERSION: 2.0.8__<br>
-__PLATFORM: Linux / macOS__<br>
+__VERSION: 2.0.9__<br>
+__PLATFORM: Linux / macOS / Windows__<br>
 __ARCHITECTURE: x86_64 / arm64__<br>
 __COMPILER: gcc (C99)__<br>
 __AUTHOR: xiaolong zhang__<br>
 __EMAIL: xiaolongzhang2015@163.com__<br>
 __DATE:   2022-07-25__<br>
-__UPDATE: 2026-11-23__<br>
+__UPDATE: 2026-12-03__<br>
 __DEPENDENCE__<br>
 * __CMake (>= 3.16) and gcc/clang__<br>
 * __zlib-ng__ (bundled source tree, no system zlib required)<br>
@@ -24,7 +24,7 @@ __DEPENDENCE__<br>
 
 * FastqCheck is a fast and reliable tool for validating the format of raw genomic FASTQ sequencing data and generating quality statistics.<br>
 * It accepts plain (`.fq` / `.fastq`), gzip-compressed (`.fq.gz` / `.fastq.gz`) and bzip2-compressed (`.fq.bz2` / `.fastq.bz2`) FASTQ files, and supports **single-end** (1 file), **paired-end** (2 files) and **single-cell** (4 files) data of one sample in a single run.
-* It performs **format checking** — phred quality values (33/64), pair markers (`'1'` / `'2'`), read name ordering between files, sequence/quality length consistency, invalid bases, and truncated file detection.
+* It performs **format checking** — phred quality values (33/64), pair markers in the first two files of multi-file samples, read name ordering between files, sequence/quality length consistency, invalid bases, and truncated file detection.
 * It performs **quality statistics** — base composition (A/C/G/T/N), GC content, read length distribution, per-file statistics and quality score distribution.
 * It checks **duplicate read names** with a Bloom filter (false positive rate as low as `1e-9`), so the memory usage stays tiny even for hundreds of millions of reads.
 * Since v2.0.0, the check flow is redesigned as a **multithreading pipeline** (reader thread + reader threadpool + checker threadpool + duplicate-check thread, see [Architecture](#6-architecture)), which significantly speeds up the checking of large-scale data on multi-core machines.
@@ -114,7 +114,7 @@ Note: you MUST RUN fastq_type for file type checking before fastqcheck!
 | `-r`, `--ratio`   | INT      | the estimated compression ratio of the fastq file [default: 10]              |
 | `-m`, `--max_length` | INT    | the length limit (MiB) for each FASTQ line [default: 50 MiB]     |
 | `-t`, `--thread`  | INT      | number of thread used when processing the fastq file [default: 1]            |
-| `-p`, `--pair_check` | INT    | check whether all reads have the same pair marker (1->check; 0->ignore) [default: 1] |
+| `-p`, `--pair_check` | INT    | check pair markers in the first two files when at least two are listed (`1` to check, `0` to skip) [default: 1] |
 
 
 ## 3.2 Option Details
@@ -135,7 +135,7 @@ A text file (without header) containing the full paths of the FASTQ files to be 
 /home/user/data/sample_R2.fastq.gz
 ```
 
-**Note:** One sample per run. The number of files determines the checking mode: 1 file → single-end, 2 files → paired-end, 4 files → single-cell. When only one file is provided, the pair marker checking (`-p`) is disabled automatically.
+**Note:** Use one sample per run. List one file for single-end data, two for paired-end data, or four for single-cell data. With at least two files, pair marker checking (`-p`) applies to the first two entries in the list.
 
 ---
 
@@ -211,9 +211,9 @@ The number of threads used when processing the fastq file. Since v2.0.0, this pa
 
 #### \[-p \| --pair_check]
 
-Check whether all reads have the same pair marker (`'1'` / `'2'` after the read name). When enabled, the pair markers are detected from the read names (e.g. `@ST-E00126:HWM7:3173:1784 2:N:AAGAC` → marker `'2'`) and verified for consistency within and between files.
+When the input list contains at least two files, `-p 1` checks only the first two. Every read in the first file must have marker `1`, and every read in the second must have marker `2`. For example, `@ST-E00126:HWM7:3173:1784 2:N:AAGAC` has marker `2`.
 
-**Default:** `1` (check). Automatically set to `0` for single-end data (only one file in the list).
+The default is `1`. FastqCheck skips pair marker validation for single-file inputs. Use `-p 0` to skip it for every input.
 
 
 
@@ -325,7 +325,7 @@ File and format diagnostics go to the report specified by `-e`. System diagnosti
 | Code | Origin in tag | Trigger and location |
 |------|---------------|----------------------|
 | `001` | `file_name_copy` | Memory allocation failed while copying an input file name. |
-| `002` | `get_file_number`, `read_file_list` | The input list could not be opened when counting or loading its entries. |
+| `002` | `read_file_list` | The input list could not be opened. |
 | `003` | `gz_stream_open` | The stream was opened with an unsupported mode. |
 | `004` | `bz2_handle_open` | The underlying bzip2 file could not be opened. |
 | `006` | `bz2_handle_open` | The file opened, but the bzip2 stream could not be initialized. |
@@ -357,10 +357,10 @@ File and format diagnostics go to the report specified by `-e`. System diagnosti
 |------|---------------|----------------------|
 | `201` | `fastq_reader_error_handle` | EOF interrupted a four-line record, including a final line missing its newline. The location is the start of the record. |
 | `202` | `fastq_reader_error_handle` | Files yielded different numbers of complete records in the batch. Each detail line compares File1 with a differing file. This check also runs with `-p 0`. |
-| `205` | `thread_fastq_check_core` | With pair checking enabled, the first read's pair marker in this batch differs from the expected marker for its file position. |
+| `205` | `thread_fastq_check_core` | With pair checking enabled, the first read of a batch in File1 or File2 has a marker other than the expected `1` or `2` for that file. |
 | `206` | `fastq_reader_error_handle` | A complete record has a name line missing its initial `@` or a separator line missing its initial `+`. The location identifies the offending line. |
 | `207` | `thread_fastq_check_core` | A read's sequence and quality lines differ in length. The location is the start of the record. |
-| `208` | `thread_fastq_check_core` | With pair checking enabled, a read's pair marker differs from the first marker in the same file and batch. |
+| `208` | `thread_fastq_check_core` | With pair checking enabled, a read in File1 or File2 has a different pair marker from the first read in the same file and batch. |
 | `209` | `thread_fastq_check_core` | The trimmed read names at the same record position differ between File1 and another file. The report shows the line and both names. |
 | `210` | `duplicate_error_process` | Reported once per run at the 1,000th possible duplicate read name in File1. The report gives the line and read name for that match. |
 | `211` | `calculate_result_summary_core` | A file contains at least one sequence base outside A, C, G, T and N (case-insensitive). The message displays `0.010`, but the implementation flags any invalid base in the submitted batches. |
