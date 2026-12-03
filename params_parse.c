@@ -25,7 +25,8 @@ static void show_usage(void)
         "       -r|--ratio          INT   the estimated compression ratio of the fastq file [default:10]\n"
         "       -m|--max_length     INT   the maximum length (MB) allowed for one read sequence [default:50 (MB)]\n"
         "       -t|--thread         INT   number of thread used when processing the fastq file [default:1]\n"
-        "       -p|--pair_check     INT   check whether all reads have the same pair marker (1->check; 0->ignore) [default:1]\n\n";
+        "       -p|--pair_check     INT   check pair markers in the first two files (1 = check, 0 = skip)\n"
+        "                                 requires at least two input files [default:1]\n\n";
 
     fprintf(stderr, "Program: FastqCheck (v%s)\n", FASTQ_CHECK_VERSION_STRING);
     fprintf(stderr, "CreateDate: %s\n", FASTQ_CHECK_CREATE_DATE);
@@ -50,27 +51,6 @@ static char *x_strcopy(const char *str)
     memcpy(new_str, str, str_len);
 
     return new_str;
-}
-
-
-static int get_file_number(char *file_list)
-{
-    char buf[1024];
-    FILE *file_fp = fopen(file_list, "r");
-    int file_number = 0;
-
-    if (!file_fp) {
-        fprintf(stderr, "[SysError:get_file_number:002] failed to open the file list when obtaining the number of files\n");
-        exit(-1);
-    }
-    
-    while (fgets(buf, 1024, file_fp)) {
-        if (buf[0]=='\r' || buf[0]=='\n') continue;  /* skip blank line */
-        ++file_number;
-    }
-    fclose(file_fp);
-
-    return file_number;
 }
 
 
@@ -132,10 +112,6 @@ arg_t *args_parse(int argc, char **argv)
         fprintf(stderr, "[SysError:args_parse:025] the phred_value parameter must be 33 or 64!\n");
         args->help = 1;
     }
-
-    /* Disable pair marker checking for single-end input after validating options. */
-    if (get_file_number(args->in_file) < 2)
-        args->pair_check = 0;
 
     return args;
 }
