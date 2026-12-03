@@ -421,3 +421,22 @@ Descrip:
 - Synchronize the format-report flags across checker threads. The pair-marker
   checks (205 and 208) share one report per run. Sequence/quality length errors
   (207) and mismatched read names across files (209) each get one report.
+
+===================== Version2.0.9 (2026-12-03) =====================
+### Fix
+
+- With -p 1 and at least two input files, check pair markers only in the first
+  two files in input-list order. Require marker '1' in the first file and '2'
+  in the second. Skip pair marker validation for single-file inputs.
+- Print the read name with a leading '@' in pair marker mismatch reports (208).
+
+### Refactor
+
+- Read the input list once and use the loaded file count for pair marker
+  validation. Report an unreadable list (002) before opening the error report
+  or XML output.
+
+### Documentation
+
+- Update the command-line help and README to describe the pair marker rules.
+  List read_file_list as the origin of diagnostic 002.
