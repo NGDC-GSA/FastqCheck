@@ -440,3 +440,11 @@ Descrip:
 
 - Update the command-line help and README to describe the pair marker rules.
   List read_file_list as the origin of diagnostic 002.
+
+===================== Version2.0.10 (2026-12-12) =====================
+### Fix
+
+- Correct the Bloom filter size used to check for duplicate read names.
+  The previous formula used `0.6185` as the denominator and allocated about
+  22% fewer bits than required for the target false positive rate of `1e-9`.
+  This increased the risk of false duplicate reports near capacity.

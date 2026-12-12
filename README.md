@@ -4,14 +4,14 @@ An efficient tool for FASTQ sequencing data format validation and quality statis
 
 
 __PROGRAM: fastqcheck__<br>
-__VERSION: 2.0.9__<br>
+__VERSION: 2.0.10__<br>
 __PLATFORM: Linux / macOS / Windows__<br>
 __ARCHITECTURE: x86_64 / arm64__<br>
 __COMPILER: gcc (C99)__<br>
 __AUTHOR: xiaolong zhang__<br>
 __EMAIL: xiaolongzhang2015@163.com__<br>
 __DATE:   2022-07-25__<br>
-__UPDATE: 2026-12-03__<br>
+__UPDATE: 2026-12-12__<br>
 __DEPENDENCE__<br>
 * __CMake (>= 3.16) and gcc/clang__<br>
 * __zlib-ng__ (bundled source tree, no system zlib required)<br>
@@ -26,7 +26,7 @@ __DEPENDENCE__<br>
 * It accepts plain (`.fq` / `.fastq`), gzip-compressed (`.fq.gz` / `.fastq.gz`) and bzip2-compressed (`.fq.bz2` / `.fastq.bz2`) FASTQ files, and supports **single-end** (1 file), **paired-end** (2 files) and **single-cell** (4 files) data of one sample in a single run.
 * It performs **format checking** — phred quality values (33/64), pair markers in the first two files of multi-file samples, read name ordering between files, sequence/quality length consistency, invalid bases, and truncated file detection.
 * It performs **quality statistics** — base composition (A/C/G/T/N), GC content, read length distribution, per-file statistics and quality score distribution.
-* It checks **duplicate read names** with a Bloom filter (false positive rate as low as `1e-9`), so the memory usage stays tiny even for hundreds of millions of reads.
+* FastqCheck uses a Bloom filter to flag **possible duplicate read names**. The target false positive rate at the configured capacity is `1e-9`.
 * Since v2.0.0, the check flow is redesigned as a **multithreading pipeline** (reader thread + reader threadpool + checker threadpool + duplicate-check thread, see [Architecture](#6-architecture)), which significantly speeds up the checking of large-scale data on multi-core machines.
 * It writes the statistics as an **SRA-compatible XML** file (`spot_count` / `base_count` / `GC-Content` / `QualityCount` ...), which can be directly used for NCBI/CRA SRA submission, together with a text error report file.
 
@@ -89,10 +89,9 @@ cmake --build build --target clean
 
 ```
 Usage: fastqcheck -i <fastq_list.txt> -o <output_file.xml> -e <error_file.err> -x <max_reads> -P <phred_value>
-Note: you MUST RUN fastq_type for file type checking before fastqcheck!
 ```
 
-**Prerequisites:** before running fastqcheck, run `fastq_type` on the same file list. fastq_type verifies the file format (gzip/bzip2 magic code), detects truncated or renamed files, and estimates the values of `-x|--max_reads` and `-P|--phred_value` for fastqcheck.
+For gzip or bzip2 input, run [FastqType](https://github.com/NGDC-GSA/FastqType) on the same file list first. Use its `MaximumReads` and `PhredValue` outputs for `-x` and `-P`, respectively. See [the example](#41-estimate-the-required-parameters).
 
 
 ## 3.1 Options Summary
@@ -104,8 +103,8 @@ Note: you MUST RUN fastq_type for file type checking before fastqcheck!
 | `-i`, `--in_file`  | FILE     | **\[Required]** fastq file list, one sample path per line [.txt]            |
 | `-o`, `--out_file` | FILE     | **\[Required]** output xml file of the given fastq files after checking [.xml] |
 | `-e`, `--error_file` | FILE   | **\[Required]** warning or error message about the given fastq files [.err] |
-| `-x`, `--max_reads` | INT     | **\[Required]** the estimated maximum number of reads (estimated by fastq_type) [unit: million] |
-| `-P`, `--phred_value` | INT   | **\[Required]** the phred value of the fastq file (estimated by fastq_type, 33 or 64) |
+| `-x`, `--max_reads` | INT     | **\[Required]** Estimated maximum read count in millions (`MaximumReads` from FastqType) |
+| `-P`, `--phred_value` | INT   | **\[Required]** Quality score offset (`PhredValue` from FastqType, 33 or 64) |
 
 ##### Optional Options
 
@@ -165,7 +164,9 @@ If a read error or record count mismatch stops processing, the XML summarizes th
 
 #### \[-x \| --max_reads]
 
-The estimated maximum number of reads of the sample, in millions (e.g. `500` means about 500 million reads). It is used to size the Bloom filter for duplicate read name checking: an underestimated value saturates the filter (leading to more false duplicate positives), while an overestimated value wastes memory. The value can be estimated by `fastq_type` from the file size and the compression ratio.
+Set the Bloom filter capacity in millions of reads. Underestimating the read count increases the chance of false duplicate reports. Overestimating it uses more memory.
+
+Starting with v2.0.10, the filter uses about 43.13 bits per entry to target a false positive rate of `1e-9`. For the same `-x` and `-r`, the bit array uses about 29% more memory than in v2.0.9. With `-x 811` and the default `-r 10`, it uses about 4.07 GiB. Allow additional memory for read buffers and other program data.
 
 **Example:**
 ```
@@ -176,7 +177,7 @@ The estimated maximum number of reads of the sample, in millions (e.g. `500` mea
 
 #### \[-P \| --phred_value]
 
-The phred value of the fastq files, which is **33** (Sanger / Illumina 1.3+) or **64** (Illumina 1.3- / Solexa). It is required for the quality distribution statistics: the quality scores in the output XML are reported as phred-adjusted values (`quality value - phred_value`).  The value can be obtained by tool of `fastq_type`.
+Use the `PhredValue` reported by FastqType (`33` or `64`). FastqCheck subtracts this offset from each encoded quality value when computing the quality distribution in the XML report.
 
 ---
 
@@ -220,24 +221,30 @@ The default is `1`. FastqCheck skips pair marker validation for single-file inpu
 # 4. Examples
 
 
-## 4.1 Get Requirement Parameters
+## 4.1 Estimate the required parameters
+
+With FastqType v2.1.0, use `0` for general checks or `1` to include single-cell validation.
 
 ```bash
-# get params of max_reads and Phred from fastq_type
-fastq_type sample_list.txt
-
-# output of the fastq_type
-SingleCell: Not Single Cell!
-PhredValue: 33
-MaximumReads: 100 (Million)
-BloomMemory: 15 (GB)
+fastqtype sample_list.txt 0
 ```
 
-## 4.2 Fastq Checking (single-end, pair-end, single-cell)
+Example output
+
+```text
+PhredValue: 33
+MaximumReads: 811 (Million)
+BloomMemory: 5 (GB)
+```
+
+FastqType rounds the Bloom filter estimate up in 5 GiB steps. FastqCheck calculates the allocation from `-x` and `-r` directly.
+
+## 4.2 Run FastqCheck
+
+Pass the values from the example above as `-x 811` and `-P 33`.
 
 ```bash
-# sample_list.txt contains one, two, four files
-fastqcheck -i sample_list.txt -o sample.xml -e sample.err -x 1000 -P 33
+fastqcheck -i sample_list.txt -o sample.xml -e sample.err -x 811 -P 33
 ```
 
 ## 4.3 Multithreaded Checking
@@ -245,7 +252,7 @@ fastqcheck -i sample_list.txt -o sample.xml -e sample.err -x 1000 -P 33
 Speed up the checking with 8 threads:
 
 ```bash
-fastqcheck -i sample_list.txt -o sample.xml -e sample.err -x 1000 -P 33 -t 8
+fastqcheck -i sample_list.txt -o sample.xml -e sample.err -x 811 -P 33 -t 8
 ```
 
 
