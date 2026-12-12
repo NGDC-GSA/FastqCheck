@@ -11,7 +11,7 @@ static void CalcBloomFilterParam(const uint64_t n, const double p, uint64_t *pm,
 {
     uint64_t m, k;
 
-    m = (uint64_t)ceil(-1 * log(p) * n / 0.6185);
+    m = (uint64_t)ceil(-1 * log(p) * n / 0.480453);
     m = (m - m % 64) + 64;
 
     k = (uint64_t)(0.6931 * m / n);
